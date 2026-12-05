@@ -53,6 +53,13 @@ th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid #e4e7eb; 
 .state-failed  { background: #fde8e8; color: #9b1c1c; }
 .state-cancelled { background: #e4e7eb; color: #52606d; }
 .state-pending, .state-queued { background: #e6f0fb; color: #334e68; }
+.state-budget_waiting { background: #fef3c7; color: #92400e; }
+.quota-grid { flex-wrap: wrap; row-gap: 12px; }
+.quota-status { font-size: 13px; padding: 8px 12px; border-radius: 6px; background: #e6f0fb; color: #334e68; }
+.quota-status.status-waiting_topup, .quota-status.status-exhausted,
+.quota-status.status-finished_overrun { background: #fef3c7; color: #92400e; }
+.quota-status.status-ok, .quota-status.status-finished { background: #def7ec; color: #046c4e; }
+.metric-bad { color: #b42318; }
 .step-pill { display: inline-block; padding: 2px 7px; border-radius: 10px; font-size: 11px; margin: 1px 2px; }
 .log {
   background: #102a43; color: #d9e2ec; padding: 10px; border-radius: 6px;

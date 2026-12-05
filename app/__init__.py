@@ -18,7 +18,12 @@ from flask import (
     url_for,
 )
 
-from .manager import BuildManager, BROKEN_CHOICES, SLOW_CHOICES, STEP_LABELS
+from .manager import (
+    BuildManager,
+    BROKEN_CHOICES,
+    SLOW_CHOICES,
+    STEP_LABELS,
+)
 
 
 def create_app(data_dir: str | None = None, initial_capacity: int | None = None) -> Flask:
@@ -44,8 +49,11 @@ def create_app(data_dir: str | None = None, initial_capacity: int | None = None)
         name = request.form.get("name", "")
         slow = request.form.get("slow", "none")
         broken = request.form.get("broken_module", "none")
+        budget = request.form.get("budget_seconds", "")
         try:
-            build = manager.submit_build(name=name, slow=slow, broken_module=broken)
+            build = manager.submit_build(
+                name=name, slow=slow, broken_module=broken, budget_seconds=budget
+            )
         except ValueError as exc:
             return render_template("error.html", message=str(exc)), 400
         return redirect(url_for("show_build", build_id=build.id))
@@ -59,6 +67,34 @@ def create_app(data_dir: str | None = None, initial_capacity: int | None = None)
         except (ValueError, RuntimeError) as exc:
             return render_template("error.html", message=str(exc)), 400
         return redirect(url_for("index"))
+
+    @app.post("/builds/<build_id>/budget")
+    def add_build_budget(build_id: str):
+        raw = request.form.get("seconds", "")
+        try:
+            manager.add_budget(build_id, raw)
+        except KeyError:
+            abort(404)
+        except ValueError as exc:
+            return render_template("error.html", message=str(exc)), 400
+        except RuntimeError as exc:
+            return render_template("error.html", message=str(exc)), 409
+        return redirect(url_for("show_build", build_id=build_id))
+
+    @app.post("/api/builds/<build_id>/budget")
+    def api_add_build_budget(build_id: str):
+        payload = request.get_json(silent=True) or {}
+        raw = payload.get("seconds", request.args.get("seconds", ""))
+        try:
+            manager.add_budget(build_id, raw)
+        except KeyError:
+            return jsonify({"error": "构建不存在"}), 404
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+        except RuntimeError as exc:
+            return jsonify({"error": str(exc)}), 409
+        build = manager.get_build(build_id)
+        return jsonify(build.to_dict())
 
     @app.get("/builds/<build_id>")
     def show_build(build_id: str):

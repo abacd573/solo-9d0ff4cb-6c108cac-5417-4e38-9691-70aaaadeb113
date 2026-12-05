@@ -20,13 +20,26 @@
   <form method="post" action="{{ url_for('update_workstations') }}" class="inline-form">
     <label>工位总数
       <input type="number" name="capacity" min="1" max="16" value="{{ pool.capacity }}"
-             {% if not state.can_change_capacity %}disabled{% endif %} required>
+             {% if state.capacity_mode != 'free' %}disabled{% endif %} required>
     </label>
-    <button type="submit" {% if not state.can_change_capacity %}disabled{% endif %}>应用</button>
-    {% if not state.can_change_capacity %}
-    <span class="hint">有构建运行中，结束后才能调整工位总数</span>
+    <button type="submit" {% if state.capacity_mode != 'free' %}disabled{% endif %}>应用</button>
+    {% if state.capacity_mode == 'free' %}
+    <span class="hint">空闲时可在 1-16 之间调整</span>
+    {% elif state.capacity_mode == 'decrease_only' %}
+    <span class="hint">有构建运行中：只能下调工位总数以减少并行计费，不能增加</span>
+    {% else %}
+    <span class="hint">工位仍被占用，暂不能调整</span>
     {% endif %}
   </form>
+  {% if state.capacity_mode == 'decrease_only' and state.can_decrease_capacity %}
+  <form method="post" action="{{ url_for('update_workstations') }}" class="inline-form">
+    <label>运行中下调工位总数
+      <input type="number" name="capacity" min="1" max="{{ pool.capacity - 1 }}" required>
+    </label>
+    <button type="submit">下调</button>
+    <span class="hint">已在用的工位继续跑完，新工位等占用数降下来后才放出</span>
+  </form>
+  {% endif %}
 </section>
 
 <section class="card">
@@ -50,6 +63,9 @@
         <option value="b">模块 B 语法错误</option>
       </select>
     </label>
+    <label>工位时长额度（秒，可选）
+      <input type="number" name="budget_seconds" min="0" step="0.001" placeholder="留空不限时">
+    </label>
     <button type="submit">提交构建</button>
   </form>
 </section>
@@ -61,7 +77,7 @@
   {% else %}
   <table class="build-table">
     <thead>
-      <tr><th>构建</th><th>状态</th><th>样例参数</th><th>步骤进度</th><th>产物</th><th></th></tr>
+      <tr><th>构建</th><th>状态</th><th>样例参数</th><th>工位时长额度</th><th>步骤进度</th><th>产物</th><th></th></tr>
     </thead>
     <tbody>
     {% for b in state.builds %}
@@ -74,9 +90,19 @@
           {'running':'运行中','success':'成功','failed':'失败'}[b.state] }}</span></td>
         <td class="dim">放慢={{ b.slow }} · 语法错误={{ b.broken_module }}</td>
         <td>
+          {% if b.quota.enabled %}
+          <div class="dim">额度 {{ '%.1f'|format(b.quota.budget_seconds or 0) }} s ·
+            实耗 {{ '%.1f'|format(b.quota.used_seconds) }} s{% if b.waiting_for_quota %}
+            · <span class="metric-bad">待补 {{ '%.1f'|format(b.quota.deficit_seconds) }} s</span>{% elif b.quota.overrun_seconds > 0 %}
+            · <span class="metric-bad">超额 {{ '%.1f'|format(b.quota.overrun_seconds) }} s</span>{% endif %}</div>
+          {% else %}
+          <span class="dim">不限时</span>
+          {% endif %}
+        </td>
+        <td>
           {% for s in b.steps %}
           <span class="step-pill state-{{ s.state }}" title="{{ s.label }}{% if s.slot_id %} · {{ s.slot_id }}{% endif %}">{{ s.label[:2] }}·{{
-            {'pending':'等待','queued':'排队','running':'运行','success':'成功','failed':'失败','cancelled':'撤下'}[s.state] }}</span>
+            {'pending':'等待','queued':'排队','budget_waiting':'等额','running':'运行','success':'成功','failed':'失败','cancelled':'撤下'}[s.state] }}</span>
           {% endfor %}
         </td>
         <td>

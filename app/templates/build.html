@@ -4,7 +4,7 @@
 <a class="back" href="{{ url_for('index') }}">← 返回列表</a>
 <section class="card">
   <h2>构建 <code>{{ build.id }}</code>
-    <span class="badge state-{{ build.state }}">{{
+    <span class="badge state-{{ build.state }}" id="build-state-badge">{{
       {'running':'运行中','success':'成功','failed':'失败'}[build.state] }}</span>
   </h2>
   <p class="dim">
@@ -14,17 +14,61 @@
   <p><a class="dl big" href="{{ url_for('download_artifact', build_id=build.id) }}">⬇ 下载成功产物 artifact_{{ build.id }}.zip</a></p>
   {% endif %}
 
+  <h3>工位时长额度</h3>
+  {% set quota = build.quota %}
+  {% if not quota.enabled %}
+  <p class="hint">本构建未设工位时长额度，按不限时运行。</p>
+  {% else %}
+  <div class="pool-grid quota-grid" id="quota-panel">
+    <div><span class="dim">初始额度</span><br><span class="metric" id="quota-initial">{{ '%.2f'|format(quota.initial_budget_seconds or 0) }}</span> s</div>
+    <div><span class="dim">追加合计</span><br><span class="metric" id="quota-added">{{ '%.2f'|format(quota.added_budget_seconds) }}</span> s</div>
+    <div><span class="dim">当前总额度</span><br><span class="metric" id="quota-budget">{{ '%.2f'|format(quota.budget_seconds or 0) }}</span> s</div>
+    <div><span class="dim">已实耗</span><br><span class="metric" id="quota-used">{{ '%.2f'|format(quota.used_seconds) }}</span> s</div>
+    <div><span class="dim">剩余</span><br><span class="metric{% if quota.remaining_seconds is not none and quota.remaining_seconds <= 0 %} metric-bad{% endif %}" id="quota-remaining">{{ '%.2f'|format(quota.remaining_seconds or 0) }}</span> s</div>
+    <div><span class="dim">待补额</span><br><span class="metric{% if quota.deficit_seconds > 0 %} metric-bad{% endif %}" id="quota-deficit">{{ '%.2f'|format(quota.deficit_seconds) }}</span> s</div>
+    {% if quota.overrun_seconds > 0 %}
+    <div><span class="dim">超额</span><br><span class="metric metric-bad" id="quota-overrun">{{ '%.2f'|format(quota.overrun_seconds) }}</span> s</div>
+    {% endif %}
+  </div>
+  <p id="quota-status" class="quota-status status-{{ quota.status }}">{{
+    {
+      'unlimited': '不限时',
+      'ok': '额度充足',
+      'exhausted': '额度已用尽，未开工步骤不会开始',
+      'waiting_topup': '等待追加额度（余额转正后沿原进度继续）',
+      'finished': '构建已结束',
+      'finished_overrun': '构建已结束（有超额时长）'
+    }[quota.status] }}</p>
+  <p class="dim" id="quota-waiting">{% if quota.waiting_steps %}等待加额的步骤：{{ quota.waiting_steps|join('、') }}{% if quota.topup_to_resume_seconds %}；至少再追加 {{ '%.3f'|format(quota.topup_to_resume_seconds) }} s 才能让余额转正{% endif %}{% endif %}</p>
+  {% if quota.quota_blocked_acquires %}
+  <p class="hint">已发生 {{ quota.quota_blocked_acquires }} 次“已领到工位但额度耗尽”：该步骤先归还工位，再加额后重新排队。</p>
+  {% endif %}
+
+  {% if build.state == 'running' %}
+  <form method="post" action="{{ url_for('add_build_budget', build_id=build.id) }}" class="inline-form" id="add-budget-form">
+    <label>追加额度（秒）
+      <input type="number" name="seconds" min="0.001" step="0.001" placeholder="例如 10" required>
+    </label>
+    <button type="submit">追加额度</button>
+    <span class="hint">已开工的步骤照常跑完；余额转正后未开工步骤继续。已结束的构建不能加额。</span>
+  </form>
+  {% elif quota.status == 'finished_overrun' %}
+  <p class="hint">构建已结束，超额 {{ '%.2f'|format(quota.overrun_seconds) }} s。已结束的构建不能追加额度。</p>
+  {% endif %}
+  {% endif %}
+
   <h3>步骤结果</h3>
   <table class="step-table">
-    <thead><tr><th>步骤</th><th>状态</th><th>工位</th><th>退出码</th><th>日志</th></tr></thead>
+    <thead><tr><th>步骤</th><th>状态</th><th>工位</th><th>退出码</th><th>本步实耗</th><th>日志</th></tr></thead>
     <tbody>
     {% for s in build.steps %}
-      <tr>
+      <tr id="step-{{ s.name }}">
         <td>{{ s.label }}<div class="dim"><code>{{ s.name }}</code></div></td>
-        <td><span class="badge state-{{ s.state }}">{{
-          {'pending':'等待','queued':'排队等工位','running':'运行中','success':'成功','failed':'失败','cancelled':'已撤下'}[s.state] }}</span></td>
-        <td>{{ s.slot_id or '—' }}</td>
-        <td>{{ s.exit_code if s.exit_code is not none else '—' }}</td>
+        <td><span class="badge state-{{ s.state }}" data-field="state">{{
+          {'pending':'等待','queued':'排队等工位','budget_waiting':'等额度','running':'运行中','success':'成功','failed':'失败','cancelled':'已撤下'}[s.state] }}</span></td>
+        <td data-field="slot">{{ s.slot_id or '—' }}</td>
+        <td data-field="exit">{{ s.exit_code if s.exit_code is not none else '—' }}</td>
+        <td data-field="charge">{{ '%.2f'|format(s.charge_seconds) }} s</td>
         <td>{% if s.log %}<pre class="log">{{ s.log }}</pre>{% else %}<span class="dim">—</span>{% endif %}</td>
       </tr>
     {% endfor %}
@@ -32,7 +76,7 @@
   </table>
 
   <h3>当前工位占用</h3>
-  <ul class="slot-list">
+  <ul class="slot-list" id="pool-slots">
     {% for occ in pool.occupants %}
     <li class="slot busy">工位 {{ occ.slot }} · 构建 <code>{{ occ.build_id }}</code></li>
     {% endfor %}
@@ -40,11 +84,11 @@
     <li class="slot free">空闲工位</li>
     {% endfor %}
   </ul>
+  <p class="dim" id="pool-summary">工位 {{ pool.in_use }} / {{ pool.capacity }} 占用，空闲 {{ pool.available }}</p>
 </section>
 {% endblock %}
 {% block scripts %}
 {% if build.state == 'running' %}
-<meta http-equiv="refresh" content="2">
-<script>setTimeout(() => location.reload(), 2000);</script>
+<script src="{{ url_for('static', filename='build.js') }}" data-build-id="{{ build.id }}"></script>
 {% endif %}
 {% endblock %}

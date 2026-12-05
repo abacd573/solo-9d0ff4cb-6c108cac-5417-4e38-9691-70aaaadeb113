@@ -6,7 +6,7 @@ services:
     ports:
       - "8000:8000"
     environment:
-      # 初始工位总数；运行前可在网页上调整（有构建运行时锁定）。
+      # 初始工位总数；空闲时可在网页调整，运行中只能下调（不能增加）。
       CI_WORKSTATIONS: "2"
       CI_DATA_DIR: "/data"
       CI_STEP_TIMEOUT: "120"
